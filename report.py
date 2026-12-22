@@ -205,6 +205,10 @@ def produce(args):
     Interpretasi tahun, cakupan bank, dan satuan diperiksa manual pada konfigurasi B dalam lampiran.
     Evaluasi RAGAS tidak memakai qrels atau gold answer. Pada varian yang menolak semua pertanyaan berbasis
     dokumen, skor RAGAS dan kecocokan kutipan ditampilkan sebagai tanda pisah.</p>
+    <p>Pada konfigurasi B, enam jawaban single-hop dan tabel mendapat Faithfulness 1,00.
+    Skor turun pada beberapa jawaban turunan. Contohnya, judge memberi 0,00 pada CAGR Mandiri
+    meskipun nilai aset di kedua ujung periode cocok dengan tabel PDF dan hasilnya dapat
+    dihitung ulang. Karena itu, skor judge dibaca bersama audit sumber dan rumus.</p>
     <h2>Analisis</h2>{analysis}
     <h3>Kegagalan dan perbaikan</h3>{failures}
     <h2>Provenans korpus</h2>{documents}
