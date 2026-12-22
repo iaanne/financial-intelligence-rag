@@ -17,3 +17,7 @@ torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux' and platform
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+[dependency-groups]
+# RAGAS 0.4.1 imports the legacy Vertex AI module from langchain-community.
+evaluation = ["ragas==0.4.1", "langchain-community<0.4"]

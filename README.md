@@ -33,6 +33,16 @@ uv run python evaluate.py
 uv run python evaluate.py --config baseline_layout_hybrid --group hallucination --output results/refusal.json
 ```
 
-Runner mencatat jawaban, bukti, latency, dan waktu indexing. Setiap varian mengubah satu faktor terhadap konfigurasi referensi. Pertanyaan multi-hop yang diulang di bagian cross-document PDF dijalankan satu kali per konfigurasi. Kolom faithfulness, answer relevancy, citation validity, dan akurasi angka disediakan untuk penilaian. Verifikasi halaman dan kolom angka di PDF sebelum memberi skor.
+Runner mencatat jawaban, bukti, latency, dan waktu indexing. Setiap varian mengubah satu faktor terhadap konfigurasi referensi. Pertanyaan multi-hop yang diulang di bagian cross-document PDF dijalankan satu kali per konfigurasi.
+
+```bash
+uv sync --group evaluation
+ollama pull qwen2.5:7b-instruct-q4_K_M
+uv run --group evaluation python score_ragas.py
+```
+
+RAGAS menerima pertanyaan dan jawaban untuk Answer Relevancy. Faithfulness juga menerima chunk yang benar-benar dikembalikan oleh retrieval. Kedua metrik berjalan tanpa qrels atau gold answer. Judge bawaan adalah `qwen2.5:7b-instruct-q4_K_M` melalui Ollama dan relevansi memakai embedding E5. Gunakan `--judge` atau `RAGAS_JUDGE_MODEL` untuk mengganti model, lalu pertahankan pilihan yang sama untuk semua konfigurasi yang dibandingkan. Skor per pertanyaan, rata-rata, dan jumlah pertanyaan yang berhasil diberi skor disimpan di `results/experiments_ragas.json`.
+
+Pertanyaan yang ditolak dicatat melalui status penolakan dan dikeluarkan dari rata-rata RAGAS. Citation validity dan akurasi angka tetap diperiksa langsung pada halaman PDF yang dikutip.
 
 Laporan pengumpulan perlu memuat screenshot jawaban, tabel hasil eksperimen, serta jawaban lima pertanyaan analisis. Pertanyaan bonus pemeringkatan lintas lima bank memerlukan alur iteratif tambahan.
