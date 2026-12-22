@@ -18,7 +18,7 @@ from corpus import MODEL
 from retrieval import query_model
 
 METRICS = ("faithfulness", "answer_relevancy")
-DEFAULT_JUDGE = "qwen2.5:7b-instruct-q4_K_M"
+DEFAULT_JUDGE = "qwen3:1.7b"
 
 
 class OllamaJudge(InstructorBaseRagasLLM):
