@@ -7,8 +7,9 @@ import re
 from time import perf_counter
 from urllib.request import Request, urlopen
 
-from corpus import YEARS
+from corpus import BANKS, YEARS
 from retrieval import query_scope
+from table_facts import earnings_summary_chunks, read_tables
 
 REFUSAL = "Informasi yang cukup tidak tersedia dalam dokumen untuk menjawab pertanyaan ini."
 FACTS = {
@@ -79,6 +80,10 @@ def ollama_generate(model, prompt, schema):
 def normalize_number(number, separator):
     if separator not in {".", ","} or not re.fullmatch(r"-?\d[\d.,]*", number):
         raise ValueError("Format angka tidak valid")
+    if re.fullmatch(r"-?\d{1,3}(?:\.\d{3}){2,}", number):
+        return Decimal(number.replace(".", ""))
+    if re.fullmatch(r"-?\d{1,3}(?:,\d{3}){2,}", number):
+        return Decimal(number.replace(",", ""))
     return Decimal(number.replace("," if separator == "." else ".", "").replace(separator, "."))
 
 
@@ -107,6 +112,7 @@ def verify_facts(facts, chunks, question):
         validated.append({
             "label": " ".join(fact["label"].replace("_", " ").split()), "year": year, "number": number, "unit": unit, "quote": quote,
             "bank": source["bank"], "report": f"{source['bank']}_{source['year']}",
+            "decimal_separator": fact["decimal_separator"],
             "page": source["page"], "chunk": slot, "value": value,
         })
     if not validated or set(banks) - {row["bank"] for row in validated}:
@@ -168,30 +174,88 @@ def calculate(operation, facts):
     raise ValueError("Operasi tidak dikenal")
 
 
+def trend_answer(question, calculation):
+    labels = []
+    changes = []
+    for line in calculation.splitlines():
+        labels.append(line.split(" (")[0])
+        changes.append(line.split(" = ")[-1])
+    findings = "; ".join(f"{label}: perubahan {change}" for label, change in zip(labels, changes, strict=True))
+    amounts = []
+    for change in changes:
+        match = re.match(r"-?\d+(?:\.\d+)?", change)
+        if match is None:
+            return findings
+        amounts.append(Decimal(match[0]))
+    if "sejalan" in question.casefold() and len(amounts) == 2:
+        if all(value > 0 for value in amounts):
+            return "Ya, kedua metrik naik. " + findings
+        if all(value < 0 for value in amounts):
+            return "Ya, kedua metrik turun. " + findings
+        return "Kedua metrik tidak bergerak searah. " + findings
+    if "diikuti" in question.casefold() and len(amounts) == 2:
+        npl = next((i for i, label in enumerate(labels) if "npl" in label.casefold()), None)
+        if npl is not None:
+            prefix = "Ya. " if amounts[1 - npl] > 0 and amounts[npl] < 0 else "Tidak. "
+            return prefix + findings
+    return findings
+
+
+def is_bonus(question):
+    words = question.casefold()
+    return "laba bersih" in words and "total aset" in words and ("tertinggi" in words or "terbesar" in words)
+
+
 def respond(question, index, *, hybrid=True, filtered=True, k=10):
+    if is_bonus(question):
+        return respond_bonus(question, index, hybrid=hybrid, filtered=filtered, k=k)
+    return respond_once(question, index, hybrid=hybrid, filtered=filtered, k=k)
+
+
+def respond_once(question, index, *, hybrid=True, filtered=True, k=10, earnings_summary=False):
     start = perf_counter()
     _, years = query_scope(question)
     outside = set(years) - set(YEARS)
     unknown_bank = re.search(r"\bbank\s+jago\b", question, re.IGNORECASE)
-    chunks = [] if outside or unknown_bank else index.search(question, hybrid=hybrid, filtered=filtered, k=k)
+    chunks = []
+    if not outside and not unknown_bank:
+        if earnings_summary:
+            chunks = earnings_summary_chunks(index, question, k)
+        if not chunks:
+            chunks = index.search(question, hybrid=hybrid, filtered=filtered, k=k)
     retrieved = perf_counter()
     facts = []
     calculation = None
     failure = None
     if chunks:
         try:
-            result = generate(question, chunks)
-            if result["supported"]:
-                facts = verify_facts(result["facts"], chunks, question)
-                calculation = calculate(requested_operation(question), facts)
+            operation = requested_operation(question)
+            table = read_tables(question, chunks, operation)
+            if table:
+                try:
+                    facts = verify_facts(table, chunks, question)
+                    calculation = calculate(operation, facts)
+                except (ValueError, DecimalException):
+                    facts = []
+            if not facts:
+                result = generate(question, chunks)
+                if result["supported"]:
+                    facts = verify_facts(result["facts"], chunks, question)
+                    calculation = calculate(operation, facts)
         except OSError:
             failure = "Ollama tidak dapat dihubungi atau gagal memproses permintaan."
         except (ValueError, KeyError, TypeError, DecimalException):
             facts = []
     end = perf_counter()
     answer = REFUSAL
-    if facts:
-        answer = calculation or "; ".join(
+    if calculation:
+        if operation == "trend":
+            answer = trend_answer(question, calculation)
+        else:
+            label = {"growth": "Pertumbuhan", "cagr": "CAGR", "difference": "Selisih"}[operation]
+            answer = f"{label} {facts[0]['label'].lower()}: {calculation.split(' = ')[-1]}."
+    elif facts:
+        answer = "; ".join(
             f"{row['bank']} {row['year']} · {row['label']}: {row['number']} {row['unit']}" for row in facts
         )
     for fact in facts:
@@ -203,3 +267,70 @@ def respond(question, index, *, hybrid=True, filtered=True, k=10):
         "seconds": end - start, "indexing_seconds": index.seconds, "reports": len(index.reports),
         "chunks": chunks,
     }
+
+
+def respond_bonus(question, index, **settings):
+    periods = [int(year) for year in re.findall(r"\b20\d{2}\b", question)]
+    if len(periods) < 4 or set(periods) - set(YEARS):
+        return respond_once(question, index, **settings)
+    profit_start, profit_end, asset_start, asset_end = periods[:4]
+    if profit_start >= profit_end or asset_start >= asset_end:
+        return respond_once(question, index, **settings)
+
+    def pair(result, first, last):
+        by_year = {}
+        for fact in result["facts"]:
+            if fact["unit"] in RUPIAH:
+                value = normalize_number(fact["number"], fact["decimal_separator"]) * RUPIAH[fact["unit"]]
+                by_year.setdefault(fact["year"], value)
+        if first in by_year and last in by_year and by_year[first] > 0:
+            return by_year[first], by_year[last]
+        return None
+
+    runs = []
+    growth = {}
+    for bank in BANKS:
+        annual = []
+        for year in (profit_start, profit_end):
+            result = respond_once(f"Berapa laba bersih {bank} pada tahun {year}?", index, earnings_summary=True, **settings)
+            runs.append(result)
+            for fact in result["facts"]:
+                supporting = result["chunks"][fact["chunk"] - 1]["text"]
+                is_segment = re.search(
+                    r"subsidiary segment|subsidiary segments|operational performance of subsid"
+                    r"|kinerja (?:operasional )?(?:perusahaan|entitas) anak",
+                    supporting, re.I,
+                )
+                multiple_entities = len(re.findall(r"(?im)^\s*PT\s+[^\n]+", supporting)) > 1
+                if not is_segment and not multiple_entities:
+                    annual.append(fact)
+        if numbers := pair({"facts": annual}, profit_start, profit_end):
+            old, new = numbers
+            growth[bank] = (new - old) / old * 100
+    calculation = None
+    answer = REFUSAL
+    if len(growth) == len(BANKS):
+        best = max(growth, key=growth.get)
+        result = respond_once(
+            f"Berapa total aset konsolidasian {best} pada tahun {asset_start} dan {asset_end}?",
+            index, **settings,
+        )
+        runs.append(result)
+        if numbers := pair(result, asset_start, asset_end):
+            old, new = numbers
+            asset_growth = (new - old) / old * 100
+            answer = f"{best} memiliki pertumbuhan laba bersih tertinggi ({growth[best]:.2f}%). Total asetnya naik {asset_growth:.2f}%."
+            calculation = "Pertumbuhan laba bersih: " + ", ".join(
+                f"{bank} {change:.2f}%" for bank, change in sorted(growth.items(), key=lambda item: -item[1])
+            )
+            calculation += f"\nPertumbuhan aset {best}: ({new:f} − {old:f}) ÷ {old:f} × 100% = {asset_growth:.2f}%"
+    total = dict(runs[0])
+    for key in ("retrieved", "selected", "retrieval_seconds", "generation_seconds", "seconds"):
+        total[key] = sum(result[key] for result in runs)
+    total.update(
+        answer=answer, calculation=calculation,
+        facts=[fact for result in runs for fact in result["facts"]],
+        chunks=[chunk for result in runs for chunk in result["chunks"]],
+        error=next((result["error"] for result in runs if result["error"]), None),
+    )
+    return total

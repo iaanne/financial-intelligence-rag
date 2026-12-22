@@ -2,12 +2,14 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import file_digest
 from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+from tempfile import NamedTemporaryFile
 from time import perf_counter
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -26,14 +28,49 @@ MODEL = "intfloat/multilingual-e5-small"
 def embedder():
     from sentence_transformers import SentenceTransformer
 
-    return SentenceTransformer(os.getenv("EMBEDDING_MODEL", MODEL), device=os.getenv("EMBEDDING_DEVICE", "cpu"))
+    model = SentenceTransformer(os.getenv("EMBEDDING_MODEL", MODEL), device=os.getenv("EMBEDDING_DEVICE", "cpu"))
+    if os.getenv("EMBEDDING_FP16") == "1" and model.device.type == "cuda":
+        model.half()
+    return model
 
 
 def download_one(item):
     name, url = item
     target = REPORTS / f"{name}.pdf"
-    if target.exists():
+    if target.is_file():
         return name
+    if isinstance(url, str):
+        return download_pdf(target, url)
+
+    part_directory = REPORTS / ".parts"
+    part_directory.mkdir(parents=True, exist_ok=True)
+    parts = [part_directory / f"{name}_{i}.pdf" for i in range(1, len(url) + 1)]
+    for part, source in zip(parts, url, strict=True):
+        if not part.is_file():
+            result = download_pdf(part, source)
+            if result != part.stem:
+                return result
+
+    temporary = target.with_suffix(".merge.tmp")
+    try:
+        import pymupdf
+
+        with pymupdf.open() as merged:
+            for part in parts:
+                with pymupdf.open(part) as section:
+                    merged.insert_pdf(section)
+            merged.save(temporary, garbage=2, deflate=True)
+        subprocess.run(["pdfinfo", str(temporary)], check=True, capture_output=True)
+        temporary.replace(target)
+        return name
+    except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+        return f"{name}: {error}"
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def download_pdf(target, url):
+    name = target.stem
     temporary = target.with_suffix(".part")
     headers = {"User-Agent": "Mozilla/5.0"}
     offset = temporary.stat().st_size if temporary.exists() else 0
@@ -95,41 +132,75 @@ def chunks_for_page(page, strategy):
         yield "\n".join(group)
 
 
+def save_index(path, records, vectors, **metadata):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            np.savez_compressed(
+                handle, vectors=vectors, metadata=json.dumps(dict(records=records, **metadata)),
+            )
+            handle.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def build(strategy, selected, batch_size):
     started = perf_counter()
-    records = []
-    report_ids = []
-    for name in sorted(selected):
+    records, parts = [], []
+    report_ids = sorted(selected)
+    elapsed_build = 0
+    model = None
+    destination = INDICES / strategy
+    for name in report_ids:
         path = REPORTS / f"{name}.pdf"
         if not path.exists():
             raise SystemExit(f"PDF belum tersedia: {path}")
-        document = subprocess.check_output(["pdftotext", "-layout", str(path), "-"], text=True)
-        before = len(records)
+    for name in report_ids:
+        path = REPORTS / f"{name}.pdf"
+        report_started = perf_counter()
+        with path.open("rb") as handle:
+            checksum = file_digest(handle, "sha256").hexdigest()
+        fingerprint = [
+            1, checksum, os.getenv("EMBEDDING_MODEL", MODEL),
+            os.getenv("EMBEDDING_DEVICE", "cpu"), os.getenv("EMBEDDING_FP16", "0"),
+        ]
+        cached = destination / "reports" / f"{name}.npz"
+        if cached.is_file():
+            with np.load(cached, allow_pickle=False) as file:
+                meta = json.loads(str(file["metadata"]))
+                if meta.get("fingerprint") == fingerprint:
+                    records.extend(meta["records"])
+                    parts.append(file["vectors"])
+                    elapsed_build += meta["seconds"]
+                    print(f"{strategy}: {name} dari cache", flush=True)
+                    continue
+
+        document = subprocess.check_output(["pdftotext", "-q", "-layout", str(path), "-"], text=True)
         bank, year = name.split("_")
-        for number, page in enumerate(document.split("\f"), 1):
-            for chunk in chunks_for_page(page, strategy):
-                if len(chunk.strip()) >= 40:
-                    records.append(dict(bank=bank, year=int(year), page=number, text=chunk))
-        if len(records) == before:
+        rows = [
+            dict(bank=bank, year=int(year), page=number, text=chunk)
+            for number, page in enumerate(document.split("\f"), 1)
+            for chunk in chunks_for_page(page, strategy)
+            if len(chunk.strip()) >= 40
+        ]
+        if not rows:
             raise SystemExit(f"Teks tidak dapat diekstrak dari {path.name}. Periksa apakah PDF memerlukan OCR.")
-        report_ids.append(name)
-    if not records:
-        raise SystemExit("PDF tidak menghasilkan teks yang dapat diindeks.")
-    model = embedder()
-    vectors = model.encode(
-        ["passage: " + re.sub(r" {2,}", " | ", item["text"].strip()) for item in records],
-        batch_size=batch_size,
-        normalize_embeddings=True,
-        show_progress_bar=True,
-    )
-    destination = INDICES / strategy
-    destination.mkdir(parents=True, exist_ok=True)
-    with (destination / "index.tmp").open("wb") as handle:
-        np.savez_compressed(
-            handle, vectors=vectors,
-            metadata=json.dumps(dict(records=records, reports=report_ids, seconds=perf_counter() - started)),
+        if model is None:
+            model = embedder()
+        vectors = model.encode(
+            ["passage: " + re.sub(r" {2,}", " | ", row["text"].strip()) for row in rows],
+            batch_size=batch_size, normalize_embeddings=True, show_progress_bar=False,
         )
-    (destination / "index.tmp").replace(destination / "index.npz")
+        elapsed = perf_counter() - report_started
+        save_index(cached, rows, vectors, fingerprint=fingerprint, seconds=elapsed)
+        elapsed_build += elapsed
+        records.extend(rows)
+        parts.append(vectors)
+        print(f"{strategy}: {name} · {len(rows)} chunk · {elapsed:.1f} detik", flush=True)
+
+    save_index(destination / "index.npz", records, np.concatenate(parts), reports=report_ids, seconds=elapsed_build)
     print(f"{strategy}: {len(report_ids)} PDF, {len(records)} chunk, {perf_counter() - started:.1f} detik")
 
 

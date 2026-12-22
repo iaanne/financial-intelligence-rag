@@ -24,6 +24,9 @@ button:disabled { opacity:.65; cursor:wait; }
 a { color:var(--green); text-underline-offset:3px; }
 pre { white-space:pre-wrap; background:var(--bg); padding:12px; overflow-wrap:anywhere; }
 li { margin-bottom:12px; }
+table { border-collapse:collapse; width:100%; margin:8px 0 20px; }
+th, td { padding:8px; text-align:left; border-bottom:1px solid var(--line); vertical-align:top; }
+td details { margin-top:4px; }
 small { display:block; color:var(--green); }
 </style>
 <header><strong>Financial Intelligence RAG</strong><span id="corpus"></span></header>
@@ -62,6 +65,46 @@ function source(parent, report, page) {
   link.target = '_blank';
   link.rel = 'noopener';
 }
+function renderAnswer(data) {
+  result.hidden = false;
+  result.replaceChildren();
+  add(result, 'h2', 'Jawaban');
+  add(result, 'p', data.answer);
+  if (data.facts.length) {
+    add(result, 'h2', 'Data pendukung');
+    const table = add(result, 'table', '');
+    const header = table.createTHead().insertRow();
+    for (const label of ['Bank dan tahun', 'Metrik', 'Nilai', 'Sumber']) add(header, 'th', label);
+    const body = table.createTBody();
+    for (const fact of data.facts) {
+      const row = body.insertRow();
+      row.insertCell().textContent = fact.bank + ' ' + fact.year;
+      row.insertCell().textContent = fact.label;
+      row.insertCell().textContent = fact.number + ' ' + fact.unit;
+      const cell = row.insertCell();
+      source(cell, fact.report, fact.page);
+      const quote = add(cell, 'details', '');
+      add(quote, 'summary', 'Kutipan');
+      add(quote, 'pre', fact.quote);
+    }
+  }
+  if (data.calculation) {
+    add(result, 'h2', 'Proses perhitungan');
+    add(result, 'pre', data.calculation);
+  }
+  add(result, 'small', data.retrieved + ' chunk ditemukan · ' + data.selected + ' chunk pendukung · ' +
+    'Retrieval ' + data.retrieval_seconds.toFixed(2) + ' dtk · Generasi ' + data.generation_seconds.toFixed(2) +
+    ' dtk · Total ' + data.seconds.toFixed(2) + ' dtk');
+  if (data.chunks.length) {
+    const details = add(result, 'details', '');
+    add(details, 'summary', 'Periksa chunk hasil retrieval');
+    for (const chunk of data.chunks) {
+      const block = add(details, 'section', '');
+      source(block, chunk.bank + '_' + chunk.year, chunk.page);
+      add(block, 'pre', chunk.text);
+    }
+  }
+}
 fetch('/api/corpus').then(response => response.json()).then(data => {
   byId('corpus').textContent = data.available.length + '/' + data.total + ' PDF tersedia';
 });
@@ -83,34 +126,7 @@ form.addEventListener('submit', async event => {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Pertanyaan tidak valid.');
-    result.replaceChildren();
-    add(result, 'h2', 'Jawaban');
-    add(result, 'p', data.answer);
-    if (data.facts.length) {
-      add(result, 'h2', 'Data pendukung');
-      const list = add(result, 'ul', '');
-      for (const fact of data.facts) {
-        const item = add(list, 'li', fact.year + ' · ' + fact.label + ' · ' + fact.number + ' ' + fact.unit + ' · ');
-        source(item, fact.report, fact.page);
-        add(item, 'pre', fact.quote);
-      }
-    }
-    if (data.calculation) {
-      add(result, 'h2', 'Proses perhitungan');
-      add(result, 'pre', data.calculation);
-    }
-    add(result, 'small', data.retrieved + ' chunk ditemukan · ' + data.selected + ' chunk pendukung · ' +
-      'Retrieval ' + data.retrieval_seconds.toFixed(2) + ' dtk · Generasi ' + data.generation_seconds.toFixed(2) +
-      ' dtk · Total ' + data.seconds.toFixed(2) + ' dtk');
-    if (data.chunks.length) {
-      const details = add(result, 'details', '');
-      add(details, 'summary', 'Periksa chunk hasil retrieval');
-      for (const chunk of data.chunks) {
-        const block = add(details, 'section', '');
-        source(block, chunk.bank + '_' + chunk.year, chunk.page);
-        add(block, 'pre', chunk.text);
-      }
-    }
+    renderAnswer(data);
   } catch (error) {
     result.textContent = error.message;
   } finally {

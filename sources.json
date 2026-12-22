@@ -2,15 +2,27 @@
   "BBCA_2022": "https://pustaka.bca.co.id/-/media/Feature/Report/File/S8/Laporan-Tahunan/20230216-bca-ar-2022-indonesia.pdf",
   "BBCA_2023": "https://pustaka.bca.co.id/-/media/Feature/Report/File/S8/Laporan-Tahunan/2024/20240215-buku-bca-ar-2023-ina-website.pdf",
   "BBCA_2024": "https://pustaka.bca.co.id/-/media/Feature/Report/File/S8/Laporan-Tahunan/2025/20250306-BCA-AR-2024-ID.pdf",
-  "BBNI_2022": "https://www.bni.co.id/Portals/1/BNI/Perusahaan/HubunganInvestor/Docs/AR-BNI-2022-ID.pdf",
-  "BBNI_2023": "https://www.bni.co.id/Portals/1/BNI/Perusahaan/HubunganInvestor/Docs/AR-BOOK-IND-2023-Final.pdf",
-  "BBNI_2024": "https://www.bni.co.id/Portals/1/BNI/Perusahaan/HubunganInvestor/Docs/BBNI-Annual-Report-2024-IND.pdf",
+  "BBNI_2022": "https://vpr.hkma.gov.hk/statics/assets/doc/100053/ar_22/ar_22_eng.pdf",
+  "BBNI_2023": [
+    "https://idx.id/Portals/0/StaticData/NewsAndAnnouncement/ANNOUNCEMENTSTOCK/From_EREP/202402/a28646d6a6_ea2f36f826.pdf",
+    "https://idx.id/Portals/0/StaticData/NewsAndAnnouncement/ANNOUNCEMENTSTOCK/From_EREP/202402/0a87d6658a_fe81d3448d.pdf"
+  ],
+  "BBNI_2024": [
+    "https://idx.id/StaticData/NewsAndAnnouncement/ANNOUNCEMENTSTOCK/From_EREP/202502/1caf666a92_2b2c6c1643.pdf",
+    "https://idx.id/StaticData/NewsAndAnnouncement/ANNOUNCEMENTSTOCK/From_EREP/202502/4d472a7de2_067bc6a306.pdf"
+  ],
   "BBRI_2022": "https://www.ir-bri.com/misc/AR/AR2022-EN.pdf",
   "BBRI_2023": "https://www.ir-bri.com/misc/AR/AR-2023-EN.pdf",
   "BBRI_2024": "https://www.ir-bri.com/misc/AR/AR2024-EN.pdf",
-  "BBTN_2022": "https://ppid.btn.co.id/public/media/corporate-reports/20240809121119-9da26052-1ba5-0b57-c147-ad5c161a0dd3.pdf",
-  "BBTN_2023": "https://ppid.btn.co.id/public/media/corporate-reports/20240809120952-04bdeea7-abf1-d6f3-cfbd-77e6e29eb41b.pdf",
-  "BBTN_2024": "https://ppid.btn.co.id/public/media/corporate-reports/20250908154326-e040f3bf-ae53-b25a-0870-ed97ec0dcb0d.pdf",
+  "BBTN_2022": "https://web.archive.org/web/20230629080702id_/https://www.btn.co.id/-/media/User-Defined/Document/Hubungan-Investor/ind/Laporan-Tahunan/2022/AR-2022-IND---Final.pdf",
+  "BBTN_2023": [
+    "https://idx.id/Portals/0/StaticData/NewsAndAnnouncement/ANNOUNCEMENTSTOCK/From_EREP/202402/37c8266bb0_b1f3ad228f.pdf",
+    "https://idx.id/Portals/0/StaticData/NewsAndAnnouncement/ANNOUNCEMENTSTOCK/From_EREP/202402/3c60a6b2f9_8abd6d693b.pdf"
+  ],
+  "BBTN_2024": [
+    "https://idx.id/Portals/0/StaticData/NewsAndAnnouncement/ANNOUNCEMENTSTOCK/From_EREP/202503/d005588d71_e3e9bfe933.pdf",
+    "https://idx.id/Portals/0/StaticData/NewsAndAnnouncement/ANNOUNCEMENTSTOCK/From_EREP/202503/3697ae3210_f9480d7053.pdf"
+  ],
   "BMRI_2022": "https://www.bankmandiri.co.id/documents/38265486/0/inggris%2BAR%2BMANDIRI%2B%28FINAL%29.pdf/d1db589c-92cb-53d5-dab6-b2b5e2fb3aeb?t=1684122107609",
   "BMRI_2023": "https://www.bankmandiri.co.id/documents/38265486/38265681/LAPORAN+TAHUNAN+BMRI+2023+%28FINAL%29+-+22+Mei+2024.pdf/60971633-3f12-bc88-e82c-8c8f6a73b1a7?t=1716371205973",
   "BMRI_2024": "https://www.bankmandiri.co.id/documents/38265486/0/%5BFINAL+-+2105%5D+LAPORAN+TAHUNAN+BMRI+2024+-+SINGLE.pdf/04bc7817-9ab4-4041-327b-06a732aa6c19?t=1747897840004"

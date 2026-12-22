@@ -1,0 +1,80 @@
+{
+  "analysis": [
+    {
+      "title": "Pengaruh chunking pada struktur tabel",
+      "text": "Chunk berbasis tata letak mempertahankan label, spasi antarkolom, dan judul tabel. Indeks ini menghasilkan 115.423 chunk dalam 331,8 detik. Ukuran tetap menghasilkan 92.335 chunk dalam 231,1 detik, tetapi perataan teks menghapus posisi kolom. Dengan pengaturan lain sama, konfigurasi B menjawab 12 dari 12 pertanyaan berbasis dokumen, sedangkan varian ukuran tetap menolak seluruhnya. Pada ikhtisar BBCA PDF halaman 20, parser layout dapat menyelaraskan label Total Aset dengan kolom 2024 serta satuan miliar rupiah."
+    },
+    {
+      "title": "Perbedaan hybrid dan dense",
+      "text": "Dense retrieval mengenali kemiripan semantik dan dalam uji ini lebih cepat mencari, rata-rata 0,041 detik dibanding 0,103 detik pada B. Namun, dense saja memberi 1 dari 12 jawaban berbasis dokumen. Hybrid memberi 12 dari 12 karena BM25 mempertahankan kecocokan istilah finansial seperti CAR dan NPL, sementara pencarian semantik menangani sinonim. Pemeringkatan baris yang berisi label dan angka ikut berkontribusi, jadi perbedaan hasil bukan estimasi efek BM25 saja."
+    },
+    {
+      "title": "Pengaruh filter metadata",
+      "text": "Dengan filter, rata-rata pencarian turun dari 0,476 menjadi 0,103 detik dan jumlah jawaban berbukti meningkat dari 7 menjadi 12. Dua dari tujuh jawaban tanpa filter juga bermasalah pada audit angka: liabilitas BBTN dilabeli rupiah, padahal satuannya juta rupiah, dan CAGR BMRI memakai total aset entitas yang berbeda. Tahun dokumen menentukan kandidat. Tahun nilai tetap harus dibaca dari kolom tabel karena satu laporan memuat beberapa tahun pembanding."
+    },
+    {
+      "title": "Pilihan untuk komputasi terbatas",
+      "text": "Konfigurasi B dipilih untuk korpus ini. Top-K 5 memakai potongan lebih sedikit, tetapi menolak liabilitas BBTN karena tidak menemukan konteks yang cukup, sehingga cakupannya 11 dari 12. B menggunakan indeks yang lebih mahal dibangun sekali, lalu parser lokal menangani seluruh pertanyaan tertutup pada uji ini tanpa panggilan generator. E5-small dipakai untuk embedding dan Qwen3 1.7B untuk evaluasi offline. Untuk pertanyaan umum di luar pola tabel, latensi model generasi tetap perlu diukur terpisah."
+    }
+  ],
+  "failures": [
+    {
+      "failure": "Uji awal aset BBCA 2024 tidak menjawab meski angka tercetak di ikhtisar.",
+      "cause": "Judul umum mengenai kinerja tahun 2024 mengungguli baris tabel yang lebih relevan.",
+      "improvement": "Gunakan sinyal label baris yang berdampingan dengan angka dan prioritaskan tabel ringkasan."
+    },
+    {
+      "failure": "Uji parser laba BBRI 2023 sempat memilih 18,16 miliar dari tabel anak perusahaan.",
+      "cause": "Baris Net Profit anak perusahaan menyerupai label laba konsolidasian.",
+      "improvement": "Pertahankan judul tabel dan batas entitas. Gunakan laporan laba rugi atau ikhtisar tingkat grup."
+    },
+    {
+      "failure": "Uji awal NPL individual BBNI 2024 menolak menjawab.",
+      "cause": "Label Bank Only terpisah dari baris NPL Bruto pada halaman yang sama.",
+      "improvement": "Bawa judul tabel dan satuan dari baris sebelumnya ke konteks potongan."
+    },
+    {
+      "failure": "Penurunan NPL BBRI dari 3,12% ke 2,94% sempat terbaca sebagai kenaikan.",
+      "cause": "Pemisah desimal titik pada tabel bahasa Inggris diperlakukan sebagai pemisah ribuan.",
+      "improvement": "Untuk rasio, baca pemisah desimal dari format token dan uji konsistensi persentase sebelum menghitung."
+    },
+    {
+      "failure": "Parser awal mengaitkan 6,0 dari panel kanan ke laba BNI 2022 di panel kiri.",
+      "cause": "Ekstraksi dua panel menyatukan baris dari dua tabel.",
+      "improvement": "Batasi pembacaan angka ke label yang langsung diikuti nilai dan cocokkan posisi angka terhadap kolom tahun."
+    },
+    {
+      "failure": "Generator pernah menolak jumlah karyawan BMRI walau narasi memuat 38.874 orang.",
+      "cause": "Angka dan periode berada pada baris berbeda di blok profil perusahaan.",
+      "improvement": "Baca pola narasi pegawai, periode, dan nilai dari blok profil sebelum memakai generator."
+    },
+    {
+      "failure": "Tanpa filter, satuan liabilitas BBTN 2023 kehilangan pengali satu juta.",
+      "cause": "Angka 381.164.489 cocok dengan halaman sumber, tetapi label juta rupiah tidak terbaca dari potongan terpilih.",
+      "improvement": "Bawa header satuan ke baris nilai serta periksa ulang pengali pada halaman laporan."
+    },
+    {
+      "failure": "Tanpa filter, CAGR aset BMRI menjadi 9,34%, sementara data konsolidasian menghasilkan 10,37%.",
+      "cause": "Sumber dari bagian entitas lain memiliki label Total Aset yang sama.",
+      "improvement": "Saring entitas laporan, prioritaskan tabel konsolidasian, dan validasi nama entitas sebelum membandingkan."
+    }
+  ],
+  "audit": {
+    "Berapa total aset konsolidasian BBCA tahun 2024?": "Halaman PDF 20 menyebut data konsolidasi yang diaudit dalam miliar rupiah. Nilai Total Aset pada kolom 2024 adalah 1.449.301.",
+    "Berapa laba bersih BBRI tahun 2023?": "Pada halaman PDF 289, Net Income untuk 2023 adalah 60.425.048 juta rupiah. Baris laba yang diatribusikan kepada pemilik entitas induk adalah ukuran lain.",
+    "Berapa jumlah karyawan BMRI tahun 2024?": "Halaman PDF 94 pada profil perusahaan mencantumkan 38.874 pegawai per Desember 2024.",
+    "Berapa nilai NPL Gross individual BBNI pada tahun 2024?": "Halaman PDF 26 memuat NPL Bruto 2,0% pada bagian Rasio-Rasio Keuangan (Bank Only).",
+    "Berapa total liabilitas konsolidasian BBTN tahun 2023?": "Halaman PDF 771 mencatat Total Liabilitas 381.164.489 juta rupiah. Laporan posisi keuangan 2023 memberi judul atas nama PT Bank Tabungan Negara (Persero) Tbk dan tidak memberi label konsolidasian pada tabel tersebut.",
+    "Berapa nilai CAR individual BBCA tahun 2022?": "Halaman PDF 300 menampilkan rasio keuangan utama tidak konsolidasi dan CAR 25,8% pada kolom 2022.",
+    "Hitung persentase pertumbuhan laba bersih BBCA dari tahun 2023 hingga 2024.": "Ikhtisar PDF BBCA 2023 halaman 18 dan BBCA 2024 halaman 20 mencatat 48.658 dan 54.851 miliar rupiah. Pertumbuhan dari angka ini adalah 12,73%.",
+    "Hitung CAGR total aset BMRI selama periode 2022–2024.": "PDF BMRI 2024 halaman 30 mencatat 1.992.544.687 juta pada 2022 dan 2.427.223.262 juta pada 2024. CAGR memakai dua interval tahunan.",
+    "Hitung selisih total kredit BBRI antara tahun 2022 dan 2024.": "Kategori yang dipakai adalah Loans, Sharia Receivables, and Financing pada PDF BBRI 2022 halaman 32 dan BBRI 2024 halaman 22. Nilai 2024 dikurangi 2022 setelah penyamaan satuan.",
+    "Apakah peningkatan penyaluran kredit BBRI tahun 2024 diikuti dengan penurunan NPL Gross dibandingkan tahun sebelumnya?": "Halaman PDF 28 dan 33 BBRI 2023 serta halaman PDF 22 dan 27 BBRI 2024 mendukung kenaikan kredit dan pembiayaan sebesar 6,97% dan penurunan NPL Gross sebesar 0,18 poin persentase.",
+    "Apakah pertumbuhan aset BBCA selama periode 2022–2024 sejalan dengan pertumbuhan laba bersihnya?": "Ikhtisar BBCA 2022–2024 membuktikan keduanya naik. Total aset bertambah 10,24%, sedangkan laba bersih naik 34,58% dari 2022 ke 2024.",
+    "Bagaimana perubahan laba bersih dan ROA BBNI selama tiga tahun terakhir dalam dataset?": "Laba tahun berjalan meningkat dari 18.482 menjadi 21.106 dan 21.669 miliar rupiah. ROA naik dari 2,5% ke 2,6%, lalu kembali ke 2,5%. Halaman PDF 26 dan 27 BBNI 2024 memuat kolom historis untuk memeriksa perbandingan.",
+    "Berapa realisasi laba bersih BBCA pada tahun 2026?": "Tahun 2026 di luar cakupan laporan 2022–2024. Sistem menolak sebelum pencarian.",
+    "Berapa total aset Bank Jago pada tahun 2026?": "Bank Jago dan tahun 2026 di luar cakupan korpus. Sistem menolak sebelum pencarian.",
+    "Berapa realisasi laba bersih BMRI tahun 2030?": "Tahun 2030 di luar cakupan laporan 2022–2024. Sistem menolak sebelum pencarian.",
+    "Identifikasi bank dengan pertumbuhan laba bersih tertinggi dari tahun 2023 hingga 2024. Kemudian, cari total aset bank tersebut pada tahun 2022 dan hitung persentase pertumbuhan asetnya hingga tahun 2024.": "Sistem mengambil laba tahun berjalan dari ikhtisar keuangan tiap bank. BBCA menempati urutan tertinggi sebesar 12,73%. Aset konsolidasian BBCA pada PDF 2022 halaman 18 dan PDF 2024 halaman 20 menunjukkan kenaikan 10,24%. Uji bonus berada di luar 90 pengukuran konfigurasi."
+  }
+}

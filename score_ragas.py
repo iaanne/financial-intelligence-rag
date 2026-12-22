@@ -91,6 +91,7 @@ def write_json(path, data):
 
 async def run(args):
     runs = json.loads(args.input.read_text())
+    previous = json.loads(args.output.read_text()) if args.resume and args.output.exists() else {}
     judge = OllamaJudge(args.judge)
     metrics = {
         "faithfulness": Faithfulness(llm=judge),
@@ -103,8 +104,19 @@ async def run(args):
             "summary": {},
         }
         rows = run["results"]
+        earlier = previous.get(name, {})
+        same_judge = earlier.get("ragas", {}).get("judge_model") == args.judge
+        saved = {
+            (row.get("group"), row["question"], row["answer"]): row
+            for row in earlier.get("results", [])
+            if row.get("ragas_status") in {"scored", "refused", "generation_error"}
+        } if same_judge else {}
         for i, row in enumerate(rows, 1):
-            await score_row(row, metrics)
+            cached = saved.get((row.get("group"), row["question"], row["answer"]))
+            if cached is not None and cached["chunks"] == row["chunks"]:
+                row.update({key: cached[key] for key in (*METRICS, "ragas_status")})
+            else:
+                await score_row(row, metrics)
             print(f"{name} {i}/{len(rows)} · {row['ragas_status']}", flush=True)
             write_json(args.output, runs)
         run["ragas"]["statuses"] = dict(Counter(row["ragas_status"] for row in rows))
@@ -121,6 +133,7 @@ def main():
     parser.add_argument("--input", type=Path, default=Path("results/experiments.json"))
     parser.add_argument("--output", type=Path, default=Path("results/experiments_ragas.json"))
     parser.add_argument("--judge", default=os.getenv("RAGAS_JUDGE_MODEL", DEFAULT_JUDGE))
+    parser.add_argument("--resume", action="store_true", help="Reuse scores for unchanged examples and judge")
     args = parser.parse_args()
     asyncio.run(run(args))
 

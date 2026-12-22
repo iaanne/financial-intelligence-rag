@@ -5,6 +5,7 @@ requires-python = ">=3.11,<3.15"
 dependencies = [
     "fastapi",
     "numpy",
+    "pymupdf",
     "sentence-transformers",
     "torch",
     "uvicorn",

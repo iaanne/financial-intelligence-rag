@@ -4,7 +4,7 @@ Proyek Challenge RAG Big Data Storage untuk mencari dan membandingkan angka dari
 
 ## Menjalankan aplikasi
 
-Siapkan Python 3.11–3.14, Poppler (`pdftotext` dan `pdfinfo`), serta Ollama. Model embedding adalah `intfloat/multilingual-e5-small`. Model generasi bawaan aplikasi adalah `qwen3:4b-instruct`.
+Siapkan Python 3.11–3.14, Poppler (`pdftotext` dan `pdfinfo`), serta Ollama. PyMuPDF menyatukan bagian laporan dari BEI. Model embedding adalah `intfloat/multilingual-e5-small`. Model generasi bawaan aplikasi adalah `qwen3:4b-instruct`.
 
 ```bash
 uv sync
@@ -15,15 +15,15 @@ uv run python corpus.py index --strategy fixed
 uv run uvicorn app:app --host 127.0.0.1 --port 8765
 ```
 
-Buka [aplikasi lokal](http://127.0.0.1:8765). Gunakan `OLLAMA_MODEL` untuk memilih model lain dari daftar `ollama list`. Indeks dibangun di CPU secara bawaan. Atur `EMBEDDING_DEVICE=cuda` jika lingkungan PyTorch mendukung CUDA. `EMBEDDING_MODEL` bisa menunjuk ke direktori snapshot lokal dari model yang sama.
+Buka [aplikasi lokal](http://127.0.0.1:8765). Gunakan `OLLAMA_MODEL` untuk memilih model lain dari daftar `ollama list`. Indeks dibangun di CPU secara bawaan. Atur `EMBEDDING_DEVICE=cuda` jika lingkungan PyTorch mendukung CUDA. Tambahkan `EMBEDDING_FP16=1` untuk embedding GPU setengah presisi. Cache per PDF dipakai kembali selama isi PDF, model, perangkat, dan strategi chunking cocok. `EMBEDDING_MODEL` bisa menunjuk ke direktori snapshot lokal dari model yang sama.
 
-Daftar URL resmi ada di [sources.json](sources.json). Bila server sumber gagal merespons, tempatkan laporan yang diunduh manual di `data/reports/` dengan nama seperti `BBCA_2024.pdf`. Untuk uji awal dengan subset, tambahkan `--reports BBCA_2024` pada perintah unduh dan indeks. Gunakan daftar 15 laporan untuk eksperimen yang akan dimasukkan ke laporan akhir.
+Daftar sumber ada di [sources.json](sources.json). Empat laporan 2023–2024 diunduh dari bagian berurutan dalam lampiran BEI. BNI 2022 berasal dari registri HKMA dan BTN 2022 dari arsip publik situs BTN. Bila server sumber gagal merespons, tempatkan laporan yang diunduh manual di `data/reports/` dengan nama seperti `BBCA_2024.pdf`. Untuk uji awal dengan subset, tambahkan `--reports BBCA_2024` pada perintah unduh dan indeks. Gunakan daftar 15 laporan untuk eksperimen yang akan dimasukkan ke laporan akhir.
 
 ## Cara kerja
 
 - Ingest menyimpan metadata kode bank, tahun laporan, dan posisi halaman PDF mulai dari 1. Chunking berbasis tata letak mempertahankan spasi kolom dan baris yang diekstrak oleh Poppler.
 - Dense retrieval menggunakan cosine similarity atas vektor E5. Hybrid menggabungkan peringkat dense dan BM25 dengan reciprocal rank fusion. Filter metadata dan Top-K dapat diubah di aplikasi.
-- Model memilih bukti dengan nomor chunk, kutipan, angka, tahun, dan satuan. Aplikasi memeriksa kecocokan kutipan, menghitung selisih, persentase pertumbuhan, atau CAGR dengan Python, lalu menampilkan tautan ke PDF lokal.
+- Parser tabel membaca angka dari baris berlabel dengan tahun dan satuan yang eksplisit. Untuk bukti lain, model memilih bukti dengan nomor chunk, kutipan, angka, tahun, dan satuan. Aplikasi memeriksa kecocokan kutipan, menghitung selisih, persentase pertumbuhan, atau CAGR dengan Python, lalu menampilkan tautan ke PDF lokal.
 - Pemeriksaan kutipan memastikan angka muncul pada chunk yang dikutip. Ketepatan interpretasi kolom, tahun, satuan, dan cakupan konsolidasi perlu diperiksa pada halaman aslinya. PDF hasil scan memerlukan OCR sebelum ingest.
 
 ## Evaluasi
@@ -33,7 +33,7 @@ uv run python evaluate.py
 uv run python evaluate.py --config baseline_layout_hybrid --group hallucination --output results/refusal.json
 ```
 
-Runner mencatat jawaban, bukti, latency, dan waktu indexing. Setiap varian mengubah satu faktor terhadap konfigurasi referensi. Pertanyaan multi-hop yang diulang di bagian cross-document PDF dijalankan satu kali per konfigurasi.
+Runner mencatat jawaban, bukti, latency, dan waktu indexing. Empat varian mengubah satu faktor dari konfigurasi B. Konfigurasi A menggabungkan keempat pengaturan pembanding sesuai rubrik. Pertanyaan multi-hop yang diulang di bagian cross-document PDF dijalankan satu kali per konfigurasi.
 
 ```bash
 uv sync --group evaluation
@@ -45,4 +45,11 @@ RAGAS menerima pertanyaan dan jawaban untuk Answer Relevancy. Faithfulness juga 
 
 Pertanyaan yang ditolak dicatat melalui status penolakan dan dikeluarkan dari rata-rata RAGAS. Citation validity dan akurasi angka tetap diperiksa langsung pada halaman PDF yang dikutip.
 
-Laporan pengumpulan perlu memuat screenshot jawaban, tabel hasil eksperimen, serta jawaban lima pertanyaan analisis. Pertanyaan bonus pemeringkatan lintas lima bank memerlukan alur iteratif tambahan.
+Untuk melanjutkan evaluasi yang sempat berhenti, jalankan perintah evaluasi dengan `--resume` dan file output sebelumnya. Pemeringkatan bonus memerlukan bukti untuk dua periode laba bagi kelima bank sebelum sistem menghitung pertumbuhan aset pemenang.
+
+```bash
+uv run python audit_citations.py
+uv run python report.py --browser /path/to/chromium
+```
+
+Pembuatan laporan memerlukan Chromium dan WeasyPrint. Tangkapan layar merender ulang jawaban eksperimen yang tersimpan melalui komponen antarmuka aplikasi.

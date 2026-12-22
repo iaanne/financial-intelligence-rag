@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import mean
 
 from answer import REFUSAL, respond
-from retrieval import get_index
+from retrieval import get_index, query_model
 
 QUESTIONS = {
     "single_hop": [
@@ -43,7 +43,14 @@ CONFIGURATIONS = {
     "dense_only": BASE | {"hybrid": False},
     "unfiltered": BASE | {"filtered": False},
     "top_5": BASE | {"k": 5},
+    "config_a": dict(strategy="fixed", hybrid=False, filtered=False, k=5),
 }
+
+
+def write_results(path, runs):
+    stage = path.with_suffix(path.suffix + ".tmp")
+    stage.write_text(json.dumps(runs, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+    stage.replace(path)
 
 
 def main():
@@ -51,18 +58,30 @@ def main():
     parser.add_argument("--group", choices=QUESTIONS)
     parser.add_argument("--config", choices=CONFIGURATIONS)
     parser.add_argument("--output", type=Path, default=Path("results/experiments.json"))
+    parser.add_argument("--resume", action="store_true", help="Continue an interrupted run with the same settings")
     args = parser.parse_args()
     groups = [args.group] if args.group else list(QUESTIONS)
     configs = [args.config] if args.config else list(CONFIGURATIONS)
-    runs = {}
+    runs = json.loads(args.output.read_text()) if args.resume and args.output.exists() else {}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     for name in configs:
         settings = CONFIGURATIONS[name]
         index = get_index(settings["strategy"])
-        rows = []
-        runs[name] = {"configuration": settings, "indexing_seconds": index.seconds, "results": rows}
+        existing = runs.get(name)
+        if existing is not None and (existing["configuration"] != settings or existing["indexing_seconds"] != index.seconds):
+            raise SystemExit(f"Konfigurasi atau indeks {name} berubah. Gunakan file output baru.")
+        run = runs.setdefault(name, {
+            "configuration": settings, "indexing_seconds": index.seconds,
+            "report_ids": index.reports, "chunks_in_index": len(index.records), "results": [],
+        })
+        rows = run["results"]
+        seen = {(row["group"], row["question"]) for row in rows}
+        # Warm the embedding model outside the measured retrieval latency.
+        query_model().encode("query: ikhtisar keuangan", normalize_embeddings=True)
         for group in groups:
             for question in QUESTIONS[group]:
+                if (group, question) in seen:
+                    continue
                 print(f"{name} | {group} | {question}", flush=True)
                 result = respond(question, index, **{key: settings[key] for key in ("hybrid", "filtered", "k")})
                 rows.append({
@@ -71,10 +90,15 @@ def main():
                     "faithfulness": None, "answer_relevancy": None,
                     "citation_validity": None, "financial_correctness": None,
                 })
-                args.output.write_text(json.dumps(runs, ensure_ascii=False, indent=2) + "\n")
+                write_results(args.output, runs)
+        order = {(group, question): (i, j) for i, (group, items) in enumerate(QUESTIONS.items()) for j, question in enumerate(items)}
+        rows.sort(key=lambda row: order[row["group"], row["question"]])
         runs[name]["mean_retrieval_seconds"] = mean(row["retrieval_seconds"] for row in rows)
         runs[name]["mean_generation_seconds"] = mean(row["generation_seconds"] for row in rows)
-        args.output.write_text(json.dumps(runs, ensure_ascii=False, indent=2) + "\n")
+        runs[name]["mean_retrieval_answerable"] = mean(
+            [row["retrieval_seconds"] for row in rows if row["group"] != "hallucination"] or [0]
+        )
+        write_results(args.output, runs)
 
 
 if __name__ == "__main__":
