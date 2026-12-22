@@ -46,7 +46,8 @@ def screenshot(item):
     payload = json.dumps(row, ensure_ascii=False).replace("<", "\\u003c")
     script = (
         "<style>main{padding-top:24px}h1{font-size:3rem}form,article{margin-top:12px;padding:16px}"
-        "textarea{min-height:65px} form button,form details{display:none}</style>"
+        "textarea{min-height:65px} form button,form details{display:none}"
+        "td,th{padding:5px 8px} td details{font-size:13px} h2{margin-bottom:9px}</style>"
         "<script>const replay=" + payload + ";"
         "byId('question').value=replay.question;"
         "byId('corpus').textContent=replay.reports+'/15 PDF terindeks';"
@@ -55,7 +56,7 @@ def screenshot(item):
     page = directory / f"screen-{number}.html"
     page.write_text(html.replace("</html>", script + "</html>"))
     output = directory / f"screen-{number}.png"
-    height = max(940, 750 + 52 * len(row["facts"]))
+    height = max(800, 790 + 53 * len(row["facts"]) + (100 if row["calculation"] else 0))
     with TemporaryDirectory() as profile:
         subprocess.run([
             browser, "--headless", "--disable-gpu", "--hide-scrollbars",
@@ -178,7 +179,7 @@ def produce(args):
     table {{ width:100%; border-collapse:collapse; font-size:8pt; margin:.8em 0 1em }}
     th,td {{ text-align:left; border-bottom:1px solid #d5ddd5; vertical-align:top; padding:5px 4px }}
     th {{ background:#e3ede5 }} tr {{ break-inside:avoid }} a {{ color:#285642 }}
-    figure {{ margin:12px 0; break-inside:avoid }} img {{ width:100%; max-height:197mm; object-fit:contain; border:1px solid #d5ddd5 }}
+    figure {{ margin:12px 0; break-inside:avoid }} img {{ width:100%; max-height:172mm; object-fit:contain; border:1px solid #d5ddd5 }}
     figcaption {{ font-size:8pt; color:#466357 }} .appendix {{ break-before:page }}
     </style><body>
     <p class="eyebrow">BIG DATA STORAGE · CHALLENGE RAG · SAINS DATA</p>
