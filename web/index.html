@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Financial Intelligence</title>
+<style>
+:root { color-scheme:light; --bg:#f3f1e9; --paper:#fcfbf7; --ink:#202b24; --green:#285642; --line:#d6d9ce; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px system-ui,sans-serif; }
+header { padding:22px max(6vw,24px); border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:20px; }
+header strong { letter-spacing:.11em; text-transform:uppercase; font-size:.8rem; }
+header span { font-size:.8rem; color:var(--green); }
+main { max-width:1060px; margin:auto; padding:44px 24px; }
+h1 { font:clamp(2.4rem,7vw,5.1rem)/.98 Georgia,serif; letter-spacing:-.055em; margin:0 0 18px; }
+h2 { font:1.65rem Georgia,serif; margin:0 0 14px; }
+p { line-height:1.55; }
+form, article { margin-top:24px; background:var(--paper); border:1px solid var(--line); padding:clamp(16px,3vw,28px); }
+label, summary { font-weight:600; }
+textarea { font:inherit; width:100%; min-height:88px; padding:14px; background:white; border:1px solid var(--line); margin:9px 0 14px; resize:vertical; }
+.controls { margin:12px 0; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+select { background:var(--paper); padding:7px; border:1px solid var(--line); color:var(--ink); font:inherit; }
+button { font:600 1rem system-ui; background:var(--green); color:white; border:0; padding:12px 20px; margin-top:14px; cursor:pointer; }
+button:disabled { opacity:.65; cursor:wait; }
+a { color:var(--green); text-underline-offset:3px; }
+pre { white-space:pre-wrap; background:var(--bg); padding:12px; overflow-wrap:anywhere; }
+li { margin-bottom:12px; }
+small { display:block; color:var(--green); }
+</style>
+<header><strong>Financial Intelligence RAG</strong><span id="corpus"></span></header>
+<main>
+  <h1>Telusuri laporan bank.</h1>
+  <p>Cari angka, bandingkan tahun, dan periksa halaman sumber laporan 2022–2024.</p>
+  <form id="query">
+    <label for="question">Pertanyaan</label>
+    <textarea id="question" required minlength="3" maxlength="600" placeholder="Berapa total aset konsolidasian BBCA tahun 2024?"></textarea>
+    <details>
+      <summary>Konfigurasi retrieval</summary>
+      <div class="controls">
+        <label>Chunking <select id="strategy"><option value="layout">Berbasis tata letak</option><option value="fixed">Ukuran tetap</option></select></label>
+        <label>Mode <select id="mode"><option value="hybrid">Hybrid</option><option value="dense">Dense</option></select></label>
+        <label>Top-K <select id="k"><option>10</option><option>5</option></select></label>
+        <label><input id="filtered" type="checkbox" checked> Filter metadata</label>
+      </div>
+    </details>
+    <button type="submit">Cari jawaban</button>
+  </form>
+  <article id="result" aria-live="polite" hidden></article>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const form = byId('query');
+const result = byId('result');
+function add(parent, tag, text) {
+  const child = document.createElement(tag);
+  child.textContent = text;
+  parent.append(child);
+  return child;
+}
+function source(parent, report, page) {
+  const link = add(parent, 'a', report + '.pdf · halaman PDF ' + page);
+  link.href = '/reports/' + encodeURIComponent(report) + '.pdf#page=' + page;
+  link.target = '_blank';
+  link.rel = 'noopener';
+}
+fetch('/api/corpus').then(response => response.json()).then(data => {
+  byId('corpus').textContent = data.available.length + '/' + data.total + ' PDF tersedia';
+});
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = form.querySelector('button');
+  button.disabled = true;
+  result.hidden = false;
+  result.textContent = 'Mencari bukti dalam laporan…';
+  try {
+    const response = await fetch('/api/query', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        question: byId('question').value, strategy: byId('strategy').value,
+        hybrid: byId('mode').value === 'hybrid', filtered: byId('filtered').checked,
+        k: Number(byId('k').value)
+      })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Pertanyaan tidak valid.');
+    result.replaceChildren();
+    add(result, 'h2', 'Jawaban');
+    add(result, 'p', data.answer);
+    if (data.facts.length) {
+      add(result, 'h2', 'Data pendukung');
+      const list = add(result, 'ul', '');
+      for (const fact of data.facts) {
+        const item = add(list, 'li', fact.year + ' · ' + fact.label + ' · ' + fact.number + ' ' + fact.unit + ' · ');
+        source(item, fact.report, fact.page);
+        add(item, 'pre', fact.quote);
+      }
+    }
+    if (data.calculation) {
+      add(result, 'h2', 'Proses perhitungan');
+      add(result, 'pre', data.calculation);
+    }
+    add(result, 'small', data.retrieved + ' chunk ditemukan · ' + data.selected + ' chunk pendukung · ' +
+      'Retrieval ' + data.retrieval_seconds.toFixed(2) + ' dtk · Generasi ' + data.generation_seconds.toFixed(2) +
+      ' dtk · Total ' + data.seconds.toFixed(2) + ' dtk');
+    if (data.chunks.length) {
+      const details = add(result, 'details', '');
+      add(details, 'summary', 'Periksa chunk hasil retrieval');
+      for (const chunk of data.chunks) {
+        const block = add(details, 'section', '');
+        source(block, chunk.bank + '_' + chunk.year, chunk.page);
+        add(block, 'pre', chunk.text);
+      }
+    }
+  } catch (error) {
+    result.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
+</html>
