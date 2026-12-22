@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -46,9 +47,13 @@ def download_one(item):
                 raise ValueError("rentang unduhan tidak sesuai")
             with temporary.open("ab" if resumed else "wb") as output:
                 received = 0
-                while block := response.read(128 * 1024):
-                    output.write(block)
-                    received += len(block)
+                try:
+                    while block := response.read(128 * 1024):
+                        output.write(block)
+                        received += len(block)
+                except IncompleteRead as error:
+                    output.write(error.partial)
+                    raise OSError("koneksi putus sebelum unduhan lengkap") from error
             expected = response.headers.get("Content-Length")
             if expected is not None and received != int(expected):
                 raise OSError("unduhan belum lengkap")
