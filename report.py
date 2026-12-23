@@ -7,6 +7,7 @@ from html import escape
 import json
 from pathlib import Path
 import re
+from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -119,10 +120,48 @@ def configuration_tables(runs):
     )
 
 
+def baseline_comparison(previous, current):
+    rows = []
+    for label, metric in (("Faithfulness", "faithfulness"), ("Answer Relevancy", "answer_relevancy")):
+        rows.append((label, score(previous, metric), score(current, metric)))
+    median_label = "Median waktu jawab dalam cakupan (dtk)"
+    durations = [
+        median(row["seconds"] for row in run["results"] if row["group"] != "hallucination")
+        for run in (previous, current)
+    ]
+    rows.append((median_label, *(f"{duration:.3f}" for duration in durations)))
+    answered = []
+    refused = []
+    for run in (previous, current):
+        in_scope = [row for row in run["results"] if row["group"] != "hallucination"]
+        out_of_scope = [row for row in run["results"] if row["group"] == "hallucination"]
+        answered.append(f"{sum(bool(row['facts']) for row in in_scope)}/{len(in_scope)}")
+        refused.append(f"{sum(row['refused'] for row in out_of_scope)}/{len(out_of_scope)}")
+    rows.append(("Pertanyaan dalam cakupan terjawab", *answered))
+    rows.append(("Pertanyaan di luar cakupan ditolak", *refused))
+    citations = [run["citation_audit"] for run in (previous, current)]
+    rows.append(("Kutipan cocok", *(f"{audit['passed']}/{audit['checked']}" for audit in citations)))
+    return table(["Metrik konfigurasi B", "Evaluasi awal", "Evaluasi ulang"], rows)
+
+
 def produce(args):
     runs = json.loads(args.input.read_text())
     notes = json.loads(args.analysis.read_text())
-    baseline = runs["baseline_layout_hybrid"]
+    original = runs["baseline_layout_hybrid"]
+    baseline = original
+    followup = ""
+    if args.baseline_update:
+        baseline = json.loads(args.baseline_update.read_text())["baseline_layout_hybrid"]
+        followup = f"""
+        <h2>Evaluasi ulang konfigurasi B</h2>
+        <p>Tabel enam konfigurasi dan pembahasan variasi memakai evaluasi awal.
+        Evaluasi ulang memakai 15 pertanyaan yang sama pada konfigurasi B. Lampiran memakai
+        keluaran evaluasi ulang untuk soal 1–15 dan hasil evaluasi awal untuk uji bonus.</p>
+        {baseline_comparison(original, baseline)}
+        <p>Jawaban perhitungan kini mencantumkan angka sumber per tahun dan satuannya.
+        Faithfulness CAGR aset BMRI naik dari 0,00 menjadi 0,67. Selisih kredit BBRI
+        masih mendapat 0,00 meskipun kutipannya cocok dengan halaman PDF.
+        Skor judge dibaca bersama audit sumber dan rumus.</p>"""
     rows = baseline["results"]
     screened = rows + (json.loads(args.bonus.read_text()) if args.bonus and args.bonus.exists() else [])
     output = args.output.resolve()
@@ -142,7 +181,7 @@ def produce(args):
         <p class="eyebrow">{i:02d} · {escape(GROUP_NAMES[row['group']])}</p>
         <h2>{escape(row['question'])}</h2>
         <p>{escape(notes['audit'].get(row['question'], ''))}</p>
-        <figure><img src="{image.as_uri()}"><figcaption>
+        <figure><img src="{image.relative_to(output).as_posix()}"><figcaption>
         Tangkapan layar aplikasi untuk keluaran eksperimen yang disimpan.</figcaption></figure>
         </section>"""
         for i, (row, image) in enumerate(zip(screened, images, strict=True), 1)
@@ -210,6 +249,7 @@ def produce(args):
     Skor turun pada beberapa jawaban turunan. Contohnya, judge memberi 0,00 pada CAGR Mandiri
     meskipun nilai aset di kedua ujung periode cocok dengan tabel PDF dan hasilnya dapat
     dihitung ulang. Karena itu, skor judge dibaca bersama audit sumber dan rumus.</p>
+    {followup}
     <h2>Analisis</h2>{analysis}
     <h3>Kegagalan dan perbaikan</h3>{failures}
     <h2>Provenans korpus</h2>{documents}
@@ -224,6 +264,7 @@ def produce(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, default=Path("results/experiments_audited.json"))
+    parser.add_argument("--baseline-update", type=Path, help="Add a rerun of configuration B and replay its answers")
     parser.add_argument("--analysis", type=Path, default=Path("report_analysis.json"))
     parser.add_argument("--bonus", type=Path)
     parser.add_argument("--output", type=Path, default=Path("results/submission"))
