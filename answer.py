@@ -8,7 +8,7 @@ from time import perf_counter
 from urllib.request import Request, urlopen
 
 from corpus import BANKS, YEARS
-from retrieval import query_scope
+from retrieval import query_scope, unknown_banks
 from table_facts import earnings_summary_chunks, read_tables
 
 REFUSAL = "Informasi yang cukup tidak tersedia dalam dokumen untuk menjawab pertanyaan ini."
@@ -117,20 +117,35 @@ def verify_facts(facts, chunks, question):
         })
     if not validated or set(banks) - {row["bank"] for row in validated}:
         raise ValueError("Bukti tidak lengkap")
-    if years and not {min(years), max(years)}.issubset({row["year"] for row in validated}):
-        raise ValueError("Periode tidak lengkap")
+    if years:
+        required_years = {min(years), max(years)}
+        if len(banks) > 1:
+            for bank in banks:
+                bank_years = {row["year"] for row in validated if row["bank"] == bank}
+                if not required_years.issubset(bank_years):
+                    raise ValueError(f"Periode tidak lengkap untuk {bank}")
+        elif not required_years.issubset({row["year"] for row in validated}):
+            raise ValueError("Periode tidak lengkap")
     return validated
+
+
+def format_id(value, decimals=2):
+    """Format a Decimal/number using Indonesian separators (dot thousands, comma decimal)."""
+    rounded = f"{Decimal(value):,.{decimals}f}"
+    return rounded.replace(",", "_").replace(".", ",").replace("_", ".")
 
 
 def requested_operation(question):
     text = question.lower()
-    if "cagr" in text:
+    if re.search(r"\bcagr\b|rata[- ]rata pertumbuhan|pertumbuhan tahunan majemuk", text):
         return "cagr"
-    if "selisih" in text:
+    if re.search(r"\b(?:selisih|beda|perbedaan)\b", text):
         return "difference"
-    if "persentase pertumbuhan" in text:
+    if re.search(r"persentase\s+(?:pertumbuhan|kenaikan|penurunan)|tumbuh\s+berapa\s+persen|(?:naik|turun)\s+berapa\s+persen|tingkat\s+pertumbuhan", text):
         return "growth"
-    if any(term in text for term in ("sejalan", "diikuti", "bagaimana perubahan")):
+    if re.search(r"\b(?:sejalan|searah|diikuti|berkorelasi|bagaimana perubahan)\b", text):
+        return "trend"
+    if re.search(r"\b(?:kenaikan|penurunan|perubahan)\b", text) and len(query_scope(question)[1]) >= 2:
         return "trend"
     return "none"
 
@@ -174,20 +189,37 @@ def calculate(operation, facts):
     raise ValueError("Operasi tidak dikenal")
 
 
-def trend_answer(question, calculation):
+def _operand_summary(facts):
+    ordered = sorted(facts, key=lambda row: row["year"])
+    return "; ".join(f"{row['year']}: {row['number']} {row['unit']}" for row in ordered)
+
+
+def trend_answer(question, calculation, facts=None):
     labels = []
     changes = []
     for line in calculation.splitlines():
         labels.append(line.split(" (")[0])
         changes.append(line.split(" = ")[-1])
-    findings = "; ".join(f"{label}: perubahan {change}" for label, change in zip(labels, changes, strict=True))
+    details = []
+    for label, change in zip(labels, changes, strict=True):
+        formatted = change
+        match = re.match(r"(-?\d+(?:\.\d+)?)(.*)$", change)
+        if match:
+            formatted = f"{format_id(match.group(1), 2)}{match.group(2)}"
+        operand_text = ""
+        if facts:
+            matching = [row for row in facts if row["label"].casefold() == label.casefold()]
+            if matching:
+                operand_text = f" ({_operand_summary(matching)})"
+        details.append(f"{label}: perubahan {formatted}{operand_text}")
+    findings = "; ".join(details)
     amounts = []
     for change in changes:
         match = re.match(r"-?\d+(?:\.\d+)?", change)
         if match is None:
             return findings
         amounts.append(Decimal(match[0]))
-    if "sejalan" in question.casefold() and len(amounts) == 2:
+    if re.search(r"\b(?:sejalan|searah)\b", question.casefold()) and len(amounts) == 2:
         if all(value > 0 for value in amounts):
             return "Ya, kedua metrik naik. " + findings
         if all(value < 0 for value in amounts):
@@ -199,6 +231,21 @@ def trend_answer(question, calculation):
             prefix = "Ya. " if amounts[1 - npl] > 0 and amounts[npl] < 0 else "Tidak. "
             return prefix + findings
     return findings
+
+
+def _format_calculation_answer(operation, facts, calculation):
+    result = calculation.split(" = ")[-1]
+    match = re.match(r"(-?\d+(?:\.\d+)?)(.*)$", result)
+    if match:
+        result = f"{format_id(match.group(1), 2)}{match.group(2)}"
+    ordered = sorted(facts, key=lambda row: row["year"])
+    first, last = ordered[0], ordered[-1]
+    label = {"growth": "Pertumbuhan", "cagr": "CAGR", "difference": "Selisih"}[operation]
+    return (
+        f"{label} {first['label'].lower()} {first['bank']} ({first['year']}–{last['year']}): {result}. "
+        f"Berdasarkan {first['year']}: {first['number']} {first['unit']} dan "
+        f"{last['year']}: {last['number']} {last['unit']}."
+    )
 
 
 def is_bonus(question):
@@ -216,9 +263,9 @@ def respond_once(question, index, *, hybrid=True, filtered=True, k=10, earnings_
     start = perf_counter()
     _, years = query_scope(question)
     outside = set(years) - set(YEARS)
-    unknown_bank = re.search(r"\bbank\s+jago\b", question, re.IGNORECASE)
+    missing_banks = unknown_banks(question)
     chunks = []
-    if not outside and not unknown_bank:
+    if not outside and not missing_banks:
         if earnings_summary:
             chunks = earnings_summary_chunks(index, question, k)
         if not chunks:
@@ -250,10 +297,9 @@ def respond_once(question, index, *, hybrid=True, filtered=True, k=10, earnings_
     answer = REFUSAL
     if calculation:
         if operation == "trend":
-            answer = trend_answer(question, calculation)
+            answer = trend_answer(question, calculation, facts)
         else:
-            label = {"growth": "Pertumbuhan", "cagr": "CAGR", "difference": "Selisih"}[operation]
-            answer = f"{label} {facts[0]['label'].lower()}: {calculation.split(' = ')[-1]}."
+            answer = _format_calculation_answer(operation, facts, calculation)
     elif facts:
         answer = "; ".join(
             f"{row['bank']} {row['year']} · {row['label']}: {row['number']} {row['unit']}" for row in facts

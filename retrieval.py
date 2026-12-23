@@ -19,12 +19,25 @@ ALIASES = {
     **{bank.lower(): bank for bank in BANKS},
 }
 
+GENERIC_BANK_WORDS = frozenset({
+    "sentral", "umum", "indonesia", "digital", "syariah", "konvensional",
+    "buku", "bumn", "swasta", "asing", "daerah", "pembangunan", "nasional",
+    "only", "saja", "induk", "anak", "ini", "tersebut", "lain", "lainnya",
+    "lain-lain", "yang", "dan", "atau", "dalam", "dari", "pada", "di", "ke",
+    "dengan", "secara", "individual", "individu", "konsolidasian", "konsolidasi",
+    "terbesar", "terbaik", "besar", "kecil", "pertama", "kedua", "ketiga",
+    "keempat", "kelima", "negara", "publik", "terbuka", "tbk", "persero",
+    "lokal", "global", "utama", "kecil", "menengah", "rakyat", "tabungan",
+    "central", "bank", "group", "holding", "milik", "pemerintah", "swasta",
+    "sebagai", "untuk", "tahun", "selama", "antara", "sebesar", "mana",
+})
+
 SEARCH_TERMS = {
-    "karyawan": "pegawai employees workforce",
+    "karyawan": "pegawai employees workforce staff",
     "laba bersih": "net income net profit profit for the year income for the year laba tahun berjalan laba setelah pajak",
     "total aset": "jumlah aset total assets",
     "total liabilitas": "jumlah liabilitas total liabilities",
-    "kredit": "loans pinjaman",
+    "kredit": "loans pinjaman pembiayaan financing",
     "individual": "bank only bank saja",
     "konsolidasian": "konsolidasi consolidated",
 }
@@ -89,12 +102,37 @@ def tokenize(text):
     return re.findall(r"[^\W_]+", text.lower())
 
 
+def unknown_banks(question):
+    """Return bank names mentioned in the question that are not in the corpus."""
+    lowered = question.lower()
+    # Mask known multi-word bank aliases so words inside them aren't re-flagged.
+    masked = lowered
+    for alias in sorted(ALIASES, key=len, reverse=True):
+        if "bank" in alias:
+            masked = re.sub(rf"\b{re.escape(alias)}\b", " ", masked)
+    found = []
+    for match in re.finditer(r"\bbank\s+([a-z][a-z0-9&.-]*(?:\s+[a-z][a-z0-9&.-]*)?)", masked):
+        tokens = match.group(1).split()
+        first = tokens[0].strip(".,;:")
+        if first in GENERIC_BANK_WORDS or first in ALIASES:
+            continue
+        name = first
+        if len(tokens) > 1:
+            second = tokens[1].strip(".,;:")
+            if second not in GENERIC_BANK_WORDS and second not in ALIASES and not re.match(r"^(?:19|20)\d{2}$", second):
+                name = f"{first} {second}"
+        found.append(f"Bank {name.title()}")
+    return found
+
+
 def query_scope(question):
     lowered = question.lower()
     banks = sorted({bank for alias, bank in ALIASES.items() if re.search(rf"\b{alias}\b", lowered)})
     years = sorted({int(year) for year in re.findall(r"\b(?:19|20)\d{2}\b", question)})
-    if len(years) == 2 and re.search(r"\b(?:selama|periode|sampai|hingga)\b|\d\s*[–—-]\s*\d", lowered):
-        years = list(range(years[0], years[1] + 1))
+    if len(years) == 2 and re.search(r"\b(?:selama|periode|sampai|hingga|antara)\b|\d\s*[–—-]\s*\d", lowered):
+        if years[1] - years[0] <= 10:
+            if not re.search(r"\bantara\b", lowered):
+                years = list(range(years[0], years[1] + 1))
     if len(years) == 1 and "tahun sebelumnya" in lowered:
         years.insert(0, years[0] - 1)
     if not years and re.search(r"\btiga tahun terakhir\b", lowered):
@@ -115,10 +153,29 @@ class Index:
         self.records = meta["records"]
         self.reports = meta["reports"]
         self.seconds = meta["seconds"]
-        self.term_counts = [Counter(tokenize(item["text"])) for item in self.records]
-        self.frequencies = Counter(term for row in self.term_counts for term in row)
-        self.lengths = np.array([row.total() for row in self.term_counts])
-        self.average_length = self.lengths.mean()
+        count = len(self.records)
+        postings = {}
+        lengths = np.empty(count, dtype=np.float32)
+        for doc_id, item in enumerate(self.records):
+            counts = Counter(tokenize(item["text"]))
+            lengths[doc_id] = counts.total()
+            for term, freq in counts.items():
+                bucket = postings.get(term)
+                if bucket is None:
+                    postings[term] = ([doc_id], [freq])
+                else:
+                    bucket[0].append(doc_id)
+                    bucket[1].append(freq)
+        self.postings = {
+            term: (np.asarray(docs, dtype=np.int32), np.asarray(freqs, dtype=np.float32))
+            for term, (docs, freqs) in postings.items()
+        }
+        self.idf = {
+            term: log(1 + (count - len(docs) + 0.5) / (len(docs) + 0.5))
+            for term, (docs, _) in self.postings.items()
+        }
+        self.lengths = lengths
+        self.average_length = float(lengths.mean()) if count else 1.0
         self.layout = path.parent.name == "layout"
         self.page_counts = Counter()
         page = None
@@ -176,17 +233,22 @@ class Index:
         dense = self.vectors[candidates] @ vector
         order = np.argsort(-dense, kind="stable")
         if hybrid:
-            count = len(self.records)
-            lexical = np.zeros(candidates.size)
+            lexical = np.zeros(candidates.size, dtype=np.float64)
+            doc_to_pos = np.full(len(self.records), -1, dtype=np.int32)
+            doc_to_pos[candidates] = np.arange(candidates.size, dtype=np.int32)
             norm = 1.5 * (0.25 + 0.75 * self.lengths[candidates] / self.average_length)
             terms = set(tokenize(question))
             for term in (*ALIASES, "berapa", "apakah", "tahun", *map(str, YEARS)):
                 terms.discard(term)
-            for term in (terms | set(tokenize(synonyms))) & self.frequencies.keys():
-                frequency = self.frequencies[term]
-                weight = log(1 + (count - frequency + 0.5) / (frequency + 0.5))
-                tf = np.array([self.term_counts[i][term] for i in candidates])
-                lexical += (1 if term in terms else 0.4) * weight * tf * 2.5 / (tf + norm)
+            for term in (terms | set(tokenize(synonyms))) & self.postings.keys():
+                docs, freqs = self.postings[term]
+                positions = doc_to_pos[docs]
+                mask = positions >= 0
+                if not np.any(mask):
+                    continue
+                pos = positions[mask]
+                tf = freqs[mask]
+                lexical[pos] += (1.0 if term in terms else 0.4) * self.idf[term] * tf * 2.5 / (tf + norm[pos])
             fused = np.zeros(candidates.size)
             fused[order] = 1 / (60 + np.arange(1, candidates.size + 1))
             lexical_order = np.argsort(-lexical, kind="stable")
@@ -239,7 +301,12 @@ class Index:
         return [self._with_header(item) for item in selected]
 
     def _is_front_section(self, row):
-        return 5 <= row["page"] <= min(48, self.page_counts[row["bank"], row["year"]] * 0.09)
+        total = self.page_counts[row["bank"], row["year"]]
+        if total <= 0:
+            return False
+        upper = min(48, max(20, int(total * 0.09)))
+        start = 5 if total > 20 else 1
+        return start <= row["page"] <= upper
 
     def _with_header(self, row):
         if "layout_context" not in row:

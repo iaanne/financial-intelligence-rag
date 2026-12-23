@@ -23,6 +23,39 @@ MONEY_UNITS = {
 VALUE = r"(?<![\w.,])-?\d+(?:[.,]\d+)*(?![\w.,])"
 
 
+ID_CONTEXT_RE = re.compile(
+    r"\bdalam\s+(?:juta(?:an)?|miliar(?:an)?|triliun)\s+rupiah\b|\bjumlah\s+(?:aset|liabilitas|kredit|pegawai|karyawan)\b|\blaporan\s+keuangan\b|\bikhtisar\s+(?:data\s+)?keuangan\b",
+    re.I,
+)
+EN_CONTEXT_RE = re.compile(
+    r"\bin\s+(?:idr\s+)?(?:millions?|billions?|trillions?)\b|\bidr\s+(?:millions?|billions?|trillions?)\b|\bmull?ions?\s+of\s+rupiah\b|\bfinancial\s+highlights\b|\bfinancial\s+statements?\b",
+    re.I,
+)
+
+
+def detect_decimal_separator(value, local_text, chunk_text):
+    """Infer decimal separator from number syntax first, then local language cues."""
+    if re.fullmatch(r"-?\d{1,3}(?:\.\d{3}){2,}", value) or re.search(r"\.\d{3},\d{1,4}$", value):
+        return ","
+    if re.fullmatch(r"-?\d{1,3}(?:,\d{3}){2,}", value) or re.search(r",\d{3}\.\d{1,4}$", value):
+        return "."
+    if "," in value and "." not in value:
+        # e.g. "2,5" is likely Indonesian decimal; "60,425" without second group uses context
+        if re.search(r",\d{1,2}$", value):
+            return ","
+    if "." in value and "," not in value:
+        if re.search(r"\.\d{1,2}$", value):
+            return "."
+    for scope in (local_text, chunk_text):
+        id_hits = len(ID_CONTEXT_RE.findall(scope))
+        en_hits = len(EN_CONTEXT_RE.findall(scope))
+        if id_hits > en_hits:
+            return ","
+        if en_hits > id_hits:
+            return "."
+    return "."
+
+
 def _extract_candidate(chunk, bank, field, year, question):
     if chunk["bank"] != bank:
         return None
@@ -34,17 +67,16 @@ def _extract_candidate(chunk, bank, field, year, question):
         lower,
     ):
         return None
-    if "individual" in question or "individu" in question:
+    if "individual" in question or "individu" in question or "bank only" in question:
         if not re.search(r"\bindividua?l?\b|\bbank saja\b|\bbank only\b|tidak konsolidasi|bank secara individual", lower):
             return None
     elif "konsolidas" in question and not re.search(r"konsolid|consolidat|dan entitas anak|and subsidiar", lower):
-        if field == "liabilitas" and re.search(r"laporan posisi keuangan|statement of financial position", lower):
-            label = "Total liabilitas laporan posisi keuangan"
+        if re.search(r"laporan posisi keuangan|statement of financial position", lower):
+            label = f"{label} laporan posisi keuangan"
         else:
             return None
     rows = text.splitlines()
     year_columns = []
-    decimal_separator = None
     for line in rows:
         candidates = list(re.finditer(r"(?<![\d.,–—-])20\d{2}(?![\d.,–—-])", line))
         years = [int(item[0]) for item in candidates]
@@ -64,16 +96,12 @@ def _extract_candidate(chunk, bank, field, year, question):
         if len(units) != 1:
             return None
         unit = units[0]
-    if re.search(r"rupiah|\bjumlah\b|\bkeuangan\b", lower):
-        decimal_separator = "," if re.search(r"\bdalam\b|\bjumlah\b|\bkeuangan\b", lower) else "."
-    if re.search(r"financial highlights|idr million|of rupiah|\bfinancial statements\b", lower):
-        decimal_separator = "."
     if field == "roa" and chunk["page"] > 48 and not re.search(
         r"bank only|bank secara individual|rasio[- ]rasio keuangan|financial ratios|analisis rasio keuangan",
         lower,
     ):
         return None
-    for original in rows:
+    for idx, original in enumerate(rows):
         line = original
         if field == "kredit":
             line = re.sub(r"^(\s*Total Kredit)\d(?=\s{2,})", r"\1", line, flags=re.I)
@@ -94,11 +122,18 @@ def _extract_candidate(chunk, bank, field, year, question):
             continue
         if unit == "%":
             decimal_separator = "," if "," in value else "."
-        elif decimal_separator is None:
-            decimal_separator = "," if value.count(".") > 1 or re.search(r",\d{1,2}$", value) else "."
+        else:
+            local_text = "\n".join(rows[max(0, idx - 6):idx + 2])
+            decimal_separator = detect_decimal_separator(value, local_text, text)
         return dict(label=label, year=year, number=value, unit=unit, quote=original.strip(),
                     decimal_separator=decimal_separator)
     return None
+
+
+HEADCOUNT_PATTERNS = (
+    lambda year: rf"\b(?:pegawai|karyawan)\b.{{0,32}}(?:per|akhir|di|pada)\s+(?:bulan\s+)?(?:desember|december)?\s*{year}(?P<quote>\s+(?:sebanyak|berjumlah|mencapai|tercatat)\s+(?P<number>\d[\d.,]*)\s+orang)\b",
+    lambda year: rf"\b(?:jumlah|total)\s+(?:pegawai|karyawan|employees?|workforce)\b.{{0,32}}{year}(?P<quote>.{{0,24}}?(?P<number>\d[\d.,]*)\s+(?:orang|employees?))\b",
+)
 
 
 def headcount(banks, years, chunks):
@@ -109,17 +144,15 @@ def headcount(banks, years, chunks):
         if row["bank"] != bank or row["year"] != year:
             continue
         text = " ".join(row["text"].split())
-        match = re.search(
-            rf"\b(?:pegawai|karyawan)\b.{{0,28}}(?:per|akhir)\s+(?:bulan\s+)?desember {year}"
-            r"(?P<quote>\s+sebanyak (?P<number>\d[\d.,]*) orang)\b",
-            text, re.I,
-        )
-        if match:
-            number = match["number"]
-            return [dict(
-                chunk=slot, label="Jumlah karyawan", year=year, number=number, unit="orang",
-                quote=match["quote"].strip(), decimal_separator="," if "." in number else ".",
-            )]
+        for builder in HEADCOUNT_PATTERNS:
+            match = re.search(builder(year), text, re.I)
+            if match:
+                number = match["number"]
+                sep = detect_decimal_separator(number, match.group(0), text)
+                return [dict(
+                    chunk=slot, label="Jumlah karyawan", year=year, number=number, unit="orang",
+                    quote=match["quote"].strip(), decimal_separator=sep,
+                )]
     return []
 
 
