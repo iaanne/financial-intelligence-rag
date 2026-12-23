@@ -240,15 +240,15 @@ def produce(args):
     Skor RAGAS menggunakan {escape(judge)} untuk semua konfigurasi dan embedding E5 untuk Answer Relevancy.
     Skor dilaporkan bersama jumlah jawaban yang dapat dinilai. Penolakan dan kegagalan generasi dikeluarkan
     dari rata-rata RAGAS dan tetap tercatat di data hasil.</p>
-    <p>Faithfulness membandingkan klaim dengan konteks retrieval. Answer Relevancy menilai relevansi
+    <p>Kolom Ada bukti menghitung soal dalam cakupan yang menghasilkan fakta pendukung.
+    Faithfulness membandingkan klaim dengan konteks retrieval. Answer Relevancy menilai relevansi
     jawaban terhadap pertanyaan. Kecocokan kutipan dihitung dengan membaca kembali halaman lokal.
     Interpretasi tahun, cakupan bank, dan satuan diperiksa manual pada konfigurasi B dalam lampiran.
     Evaluasi RAGAS tidak memakai qrels atau gold answer. Pada varian yang menolak semua pertanyaan berbasis
     dokumen, skor RAGAS dan kecocokan kutipan ditampilkan sebagai tanda pisah.</p>
-    <p>Pada konfigurasi B, enam jawaban single-hop dan tabel mendapat Faithfulness 1,00.
-    Skor turun pada beberapa jawaban turunan. Contohnya, judge memberi 0,00 pada CAGR Mandiri
-    meskipun nilai aset di kedua ujung periode cocok dengan tabel PDF dan hasilnya dapat
-    dihitung ulang. Karena itu, skor judge dibaca bersama audit sumber dan rumus.</p>
+    <p>Untuk jawaban perhitungan, baca skor judge bersama bukti sumber, kesesuaian satuan,
+    dan rumus. Kecocokan kutipan menunjukkan bahwa kutipan muncul pada halaman PDF.
+    Pemeriksaan angka dan cakupan entitas menentukan apakah bukti mendukung jawaban.</p>
     {followup}
     <h2>Analisis</h2>{analysis}
     <h3>Kegagalan dan perbaikan</h3>{failures}

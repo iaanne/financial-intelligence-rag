@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from corpus import BANKS, YEARS
 from retrieval import query_scope, unknown_banks
-from table_facts import earnings_summary_chunks, read_tables
+from table_facts import FIELDS, MONEY_UNITS, PERCENT_FIELDS, earnings_summary_chunks, read_tables
 
 REFUSAL = "Informasi yang cukup tidak tersedia dalam dokumen untuk menjawab pertanyaan ini."
 FACTS = {
@@ -42,6 +42,50 @@ RUPIAH = {
     "miliar rupiah": Decimal(1),
     "triliun rupiah": Decimal("1e3"),
 }
+
+
+def metric_units(text):
+    text = text.replace("_", " ").casefold()
+    units = set()
+    for field, (_, pattern) in FIELDS.items():
+        if re.search(rf"\b(?:{re.escape(field)}|{pattern})(?:nya)?\b", text):
+            if field in PERCENT_FIELDS:
+                units.add("%")
+            elif field == "karyawan":
+                units.add("orang")
+            else:
+                units.add("rupiah")
+    return units
+
+
+def verify_unit(unit, label, number, quote, source, question_units):
+    label_units = metric_units(label)
+    unit_kind = "rupiah" if unit in RUPIAH else unit
+    # A label can mention both credit and NPL. The requested metric narrows its meaning.
+    if (unit not in {*RUPIAH, "%", "orang"}
+            or (label_units and unit_kind not in label_units)
+            or (question_units and unit_kind not in question_units)):
+        raise ValueError("Satuan tidak cocok dengan metrik")
+
+    suffix = re.search(rf"(?<![\d.,]){re.escape(number)}\s*(%|persen\b|orang\b)", quote, re.I)
+    if suffix and unit != ("orang" if suffix[1].casefold() == "orang" else "%"):
+        raise ValueError("Satuan tidak cocok dengan kutipan")
+
+    if unit_kind == "rupiah":
+        # Match the scale written next to the operand or in its table context.
+        currency = {**MONEY_UNITS, "rupiah": r"\b(?:dalam|in)\s+(?:rupiah|idr)(?=\s*[).,;:]|[ \t]*$)"}
+        inline_scale = "|".join(f"(?:{pattern})" for pattern in MONEY_UNITS.values())
+        inline = re.search(
+            rf"(?<![\d.,]){re.escape(number)}\s+({inline_scale}|rupiah\b)", quote, re.I,
+        )
+        context = inline[1] if inline else source
+        scales = {name for name, pattern in currency.items() if re.search(pattern, context, re.I)}
+        if inline and inline[1].casefold() == "rupiah":
+            scales.add("rupiah")
+        if not scales and re.search(rf"\b(?:rp\.?|idr)\s*{re.escape(number)}(?![\d.,])", quote, re.I):
+            scales.add("rupiah")
+        if scales != {unit}:
+            raise ValueError("Skala rupiah tidak terkonfirmasi oleh bukti")
 
 
 def generate(question, chunks):
@@ -89,6 +133,7 @@ def normalize_number(number, separator):
 
 def verify_facts(facts, chunks, question):
     banks, years = query_scope(question)
+    question_units = metric_units(question)
     validated = []
     for fact in facts:
         slot = fact["chunk"]
@@ -106,8 +151,7 @@ def verify_facts(facts, chunks, question):
                 or not fact["label"].strip()):
             raise ValueError("Bukti tidak cocok")
         unit = fact["unit"]
-        if unit not in {*RUPIAH, "%", "orang"}:
-            raise ValueError("Satuan tidak valid")
+        verify_unit(unit, fact["label"], number, quote, source["text"], question_units)
         value = normalize_number(number, fact["decimal_separator"])
         validated.append({
             "label": " ".join(fact["label"].replace("_", " ").split()), "year": year, "number": number, "unit": unit, "quote": quote,
